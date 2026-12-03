@@ -1,9 +1,10 @@
 from fastapi import Request, Response, HTTPException
 import httpx
+import os
 
 SERVICES = {
-    "user": "http://users:8001",
-    "products": "http://products:8002"
+    "user": os.getenv("USERS_URL", "http://users:8001"),
+    "products": os.getenv("PRODUCTS_URL", "http://products:8002")
 }
 
 HOP_BY_HOP_HEADERS = {
@@ -40,7 +41,7 @@ async def proxy_request(request: Request, client: httpx.AsyncClient):
         headers={
             k: v
             for k, v in request.headers.items()
-            if k.lower() not in excluded_headers and k.lower() != "host"
+            if k.lower() not in excluded_headers and k.lower() != "host" and k.lower() != "x-api-key"
         },
         params=request.query_params,
         content=await request.body(),
@@ -51,6 +52,8 @@ async def proxy_request(request: Request, client: httpx.AsyncClient):
         raise HTTPException(status_code=502,detail="Backend connection failed")
     except httpx.TimeoutException:
         raise HTTPException(status_code=504,detail="Backend request timed out")
+    except httpx.RequestError:
+        raise HTTPException(status_code=502,detail="Backend request failed")
 
     connection_header = proxy_resp.headers.get("connection", "")
     connection_headers = {
@@ -59,13 +62,13 @@ async def proxy_request(request: Request, client: httpx.AsyncClient):
         if header.strip()
     }
     excluded_headers = HOP_BY_HOP_HEADERS | connection_headers
-    respone_headers = {
+    response_headers = {
         key: value
         for key, value in proxy_resp.headers.items()
-        if key.lower() not in excluded_headers
+        if key.lower() not in excluded_headers and key.lower() not in {"date", "server"}
     }
     return Response(
         content=proxy_resp.content,
         status_code=proxy_resp.status_code,
-        headers=respone_headers,
+        headers=response_headers,
     )

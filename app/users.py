@@ -1,5 +1,6 @@
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, HTTPException
 import asyncio
+import json
 
 app = FastAPI()
 
@@ -9,7 +10,12 @@ async def hello_user():
 
 @app.post("/echo")
 async def echo(request: Request):
-    data = await request.json()
+    try:
+        data = await request.json()
+        if not isinstance(data, dict):
+            raise HTTPException(status_code=400,detail="Expected a JSON object")
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
     return {
         "received": data,
         "message": "Request reached the user container"

@@ -1,4 +1,3 @@
-from test_main import client
 from app.limiter import TokenBucket
 import time
 

@@ -1,10 +1,4 @@
-from fastapi.testclient import TestClient
-from app.main import app
-
-client = TestClient(app)
-
-def test_main():
-    response = client.get("/")
+def test_main(client, auth_headers):
+    response = client.get("/user/hello", headers=auth_headers)
     assert response.status_code == 200
-    assert response.json() == {"message": "Rate Limiter API"}
-
+    assert response.json() == {"message": "Hello USER!!!"}

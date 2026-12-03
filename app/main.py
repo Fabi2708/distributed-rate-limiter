@@ -1,13 +1,14 @@
 from fastapi import FastAPI, Request, HTTPException, Depends
 from fastapi.responses import JSONResponse
 from app.rateLimiter import RateLimiter
-from app.storage import Storage
 from app.redis_storage import RedisStorage
 from app.proxy import proxy_request
 from contextlib import asynccontextmanager
+from app.middleware.request_size_limit import RequestSizeLimitMiddleware
 import httpx
 import os
 import secrets
+import redis
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -22,6 +23,8 @@ async def lifespan(app: FastAPI):
 storage = RedisStorage()
 rate_limiter = RateLimiter(storage)
 API_KEY = os.getenv("API_KEY")
+MAX_REQUEST_SIZE = 1 * 1024 * 1024
+MAX_HEADER_SIZE = 16 * 1024
 app = FastAPI(lifespan=lifespan)
 
 async def authenticate(request: Request):
@@ -32,9 +35,25 @@ async def authenticate(request: Request):
 @app.middleware("http")
 async def rate_limit(request: Request, call_next):
     client_host = request.client.host
-    if not rate_limiter.allow_request(client_host):
-        return JSONResponse(status_code=429, content={"detail": "Too many requests!"})
+    try:
+        allowed = rate_limiter.allow_request(client_host)
+    except redis.exceptions.RedisError:
+         return JSONResponse(
+            status_code=503,
+            content={"detail": "Rate limiting service unavailable"}
+        )
+    if not allowed:
+        return JSONResponse(
+            status_code=429, 
+            content={"detail": "Too many requests!"}
+        )
     return await call_next(request)
+
+app.add_middleware(
+    RequestSizeLimitMiddleware,
+    max_size=MAX_REQUEST_SIZE,
+    max_header_size= MAX_HEADER_SIZE
+)
 
 @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
 async def gateway(request: Request, _: None = Depends(authenticate)):
