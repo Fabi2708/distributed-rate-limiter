@@ -17,7 +17,7 @@ class TokenBucket:
 
     def consume(self):
         self.refill()
-        if(self.token_count >= 1):
+        if self.token_count >= 1:
             self.token_count -= 1
             return True
         else:

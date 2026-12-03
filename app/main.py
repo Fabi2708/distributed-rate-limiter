@@ -23,7 +23,7 @@ async def lifespan(app: FastAPI):
 storage = RedisStorage()
 rate_limiter = RateLimiter(storage)
 API_KEY = os.getenv("API_KEY")
-MAX_REQUEST_SIZE = 1 * 1024 * 1024
+MAX_REQUEST_SIZE = 1024 * 1024
 MAX_HEADER_SIZE = 16 * 1024
 app = FastAPI(lifespan=lifespan)
 

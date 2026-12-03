@@ -1,10 +1,11 @@
 import pytest
 from fastapi.testclient import TestClient
-from app.main import app, storage
 import os
 from dotenv import load_dotenv
 
 load_dotenv()
+
+from app.main import app, storage
 
 @pytest.fixture
 def client():

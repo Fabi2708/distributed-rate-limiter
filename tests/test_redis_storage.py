@@ -15,7 +15,7 @@ def test_allow_request():
     assert storage.allow_request(client_ip) is True
     redis_client.delete(redis_key)
 
-def test_Race_condition():
+def test_race_condition():
     storage = RedisStorage()
     client_ip = "192.168.1.10"
     redis_key = f"rate_limit:{client_ip}"
