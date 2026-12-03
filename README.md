@@ -1,48 +1,73 @@
-# distributed-rate-limiter
+# Distributed Rate Limiter & API Gateway
 
-# Distributed Rate Limiter
+A distributed rate-limiting API gateway built with **Python, FastAPI, Redis, Lua, and HTTPX**.
 
-A distributed rate limiter built with **Python, FastAPI, Redis, and Lua**. It implements the Token Bucket algorithm to control incoming API requests based on client IP addresses, with atomic token operations and automatic expiration of inactive rate-limit buckets.
+The gateway uses the Token Bucket algorithm to control incoming API traffic based on client IP addresses. It integrates Redis-backed distributed state, atomic Lua operations, API key authentication, request validation, and reverse proxying to backend services.
+
+The application is containerised using Docker Compose and includes automated tests and a GitHub Actions CI pipeline.
 
 ## Features
 
-- **Token Bucket algorithm** – controls request rates using token capacity and refill rates.
-- **Distributed storage** – Redis stores rate-limit state, allowing multiple API instances to share the same limits.
+- **Distributed rate limiting** – Redis stores shared rate-limit state across gateway instances.
+- **Token Bucket algorithm** – controls request rates using configurable bucket capacity and refill rates.
 - **Atomic operations** – Lua scripts execute token checks, refills, and updates atomically within Redis.
 - **Automatic expiration** – inactive rate-limit buckets expire through Redis TTL.
-- **Concurrency support** – Redis-backed state prevents concurrent requests from bypassing token consumption.
-- **Containerisation** – FastAPI and Redis run using Docker Compose.
-- **Performance benchmarking** – measures throughput, average latency, P95 and P99 latency under concurrent workloads.
+- **API key authentication** – validates incoming requests using an API key.
+- **Reverse proxy** – forwards requests to backend services using HTTPX.
+- **Header filtering** – removes hop-by-hop headers and prevents API keys from being forwarded to backend services.
+- **Request size limits** – enforces request body and header size limits.
+- **Error handling** – handles backend connection failures, timeouts, Redis failures, and invalid requests.
+- **Containerisation** – gateway, backend services, and Redis run using Docker Compose.
+- **Automated testing** – pytest tests cover rate limiting, Redis operations, authentication, and gateway functionality.
+- **Continuous integration** – GitHub Actions automatically runs the test suite on pushes and pull requests.
+- **Performance benchmarking** – measures throughput and latency under concurrent workloads.
 
 ## Architecture
 
-The application separates rate-limiting logic from storage, allowing different storage backends to be used without changing the rate limiter itself.
+The application acts as an entry point between clients and backend services.
 
 ```mermaid
 flowchart TD
-    A[Client Request] --> B[FastAPI Middleware]
-    B --> C[RateLimiter]
-    C --> D[RedisStorage]
-    D --> E[Redis + Lua Script]
-    E --> F{Allowed?}
-    F -->|Yes| G[HTTP 200]
-    F -->|No| H[HTTP 429]
+    A[Client] --> B[API Gateway]
+    B --> C[Request Size Validation]
+    C --> D[Rate Limiting Middleware]
+    D --> E[Redis + Lua]
+    E --> F{Request Allowed?}
+    F -->|No| G[HTTP 429]
+    F -->|Yes| H[API Key Authentication]
+    H --> I{Valid API Key?}
+    I -->|No| J[HTTP 401]
+    I -->|Yes| K[Reverse Proxy]
+    K --> L{Target Service}
+    L -->|/user| M[Users Service]
+    L -->|/products| N[Products Service]
+    M --> O[Backend Response]
+    N --> O
+    O --> B
+    B --> A
 ```
+
 ### Components
 
 | Component | Responsibility |
 |---|---|
-| `main.py` | FastAPI application and rate-limiting middleware |
+| `main.py` | Gateway application, middleware, authentication, and lifecycle management |
+| `proxy.py` | Routes requests to backend services and handles proxy communication |
 | `limiter.py` | Token Bucket algorithm implementation |
 | `rateLimiter.py` | Rate limiter abstraction |
 | `storage.py` | Original in-memory storage backend |
-| `redis_storage.py` | Redis-backed storage implementation |
+| `redis_storage.py` | Redis-backed rate-limit storage |
 | `redis_client.py` | Redis connection configuration |
+| `users.py` | Users backend service |
+| `products.py` | Products backend service |
+| `middleware/request_size_limit.py` | Request body and header size validation |
 | `scripts/token_bucket.lua` | Atomic token bucket operations |
 
 ## How It Works
 
-The application uses the **Token Bucket algorithm**.
+### 1. Rate Limiting
+
+The gateway applies the Token Bucket algorithm to incoming requests.
 
 Each client IP address is assigned a bucket containing a limited number of tokens.
 
@@ -62,7 +87,7 @@ The current implementation uses:
 | Refill rate | 10 tokens/minute |
 | Redis TTL | 1,800 seconds |
 
-### Redis and Lua Atomicity
+### 2. Redis and Lua Atomicity
 
 Rate-limit state is stored in Redis hashes, with a separate key for each client IP address.
 
@@ -76,26 +101,57 @@ A Lua script performs the following operations:
 6. Updates the token count and timestamp.
 7. Refreshes the bucket's expiration time.
 
-Executing these operations inside a single Lua script ensures that the token check and update happen atomically. Concurrent requests cannot interleave their token operations and consume the same token.
+Executing these operations inside a single Lua script ensures that token checks and updates happen atomically. Concurrent requests cannot interleave their token operations and consume the same token.
 
-Redis TTL is refreshed whenever a request is processed, allowing inactive buckets to expire automatically.
+### 3. API Gateway and Reverse Proxy
+
+The gateway routes requests based on their URL prefix.
+
+| Incoming path | Backend service |
+|---|---|
+| `/user/*` | Users service |
+| `/products/*` | Products service |
+
+The gateway uses a shared HTTPX asynchronous client to forward requests.
+
+It forwards the HTTP method, query parameters, request body, and permitted headers, then returns the backend response to the client.
+
+Hop-by-hop headers and the incoming API key are excluded from forwarded requests.
+
+### 4. Authentication and Request Validation
+
+The gateway requires an API key supplied through the `X-API-Key` request header.
+
+Additional protections include:
+
+- Request body size limit of 1 MiB.
+- Application-level aggregate request header size limit of 16 KiB.
+- Invalid API keys return HTTP 401.
+- Requests exceeding the body size limit return HTTP 413.
+- Oversized headers return HTTP 431.
+- Backend connection failures return HTTP 502.
+- Backend timeouts return HTTP 504.
+- Redis failures return HTTP 503.
+
+The gateway uses a fail-closed approach when Redis is unavailable, preventing requests from bypassing rate limiting.
 
 ## Technology Stack
 
 - **Python** – application logic.
-- **FastAPI** – HTTP API and middleware.
-- **Redis** – shared rate-limit state.
+- **FastAPI** – gateway and backend HTTP services.
+- **HTTPX** – asynchronous HTTP proxying.
+- **Redis** – distributed rate-limit state.
 - **Lua** – atomic Redis operations.
 - **Docker** – application containerisation.
 - **Docker Compose** – multi-container orchestration.
 - **pytest** – automated testing.
-- **ThreadPoolExecutor** – concurrent workload generation.
+- **GitHub Actions** – continuous integration.
+- **ThreadPoolExecutor** – concurrent benchmark workloads.
 
 ## Getting Started
 
 ### Prerequisites
 
-- Python 3.12 or newer.
 - Docker and Docker Compose.
 - Git.
 
@@ -114,24 +170,27 @@ Create a local environment file:
 cp .env.example .env
 ```
 
-The example configuration:
+Configure your environment variables:
 
 ```env
-REDIS_HOST=localhost
+API_KEY=your-secret-api-key
+REDIS_HOST=redis
 REDIS_PORT=6379
 ```
+
+Use a securely generated API key rather than the example placeholder.
 
 ### 3. Start the application
 
 Build and start the containers:
 
 ```bash
-docker compose up --build
+docker compose up --build -d
 ```
 
-Docker Compose starts Redis and the FastAPI application. The API waits for Redis to pass its health check before starting.
+Docker Compose starts the gateway, Users service, Products service, and Redis.
 
-The API is available at:
+The gateway is available at:
 
 ```text
 http://localhost:8000
@@ -139,25 +198,43 @@ http://localhost:8000
 
 ### 4. Test the API
 
-Send requests using curl:
+Send an authenticated request to the Users service through the gateway:
 
 ```bash
-curl http://localhost:8000/
+curl http://localhost:8000/user/hello \
+  -H "X-API-Key: your-secret-api-key"
 ```
 
-The first two requests from a new client IP are accepted. Subsequent requests are rejected until tokens are replenished.
-
-Example responses:
-
-**Accepted request — HTTP 200**
+Example response:
 
 ```json
 {
-  "message": "Rate Limiter API"
+  "message": "Hello USER!!!"
 }
 ```
 
-**Rejected request — HTTP 429**
+You can also access the Products service:
+
+```bash
+curl http://localhost:8000/products/list \
+  -H "X-API-Key: your-secret-api-key"
+```
+
+Example response:
+
+```json
+[
+  "apple",
+  "banana",
+  "cherry"
+]
+```
+
+The first two requests from a new client IP are accepted under the default bucket configuration. Subsequent requests are rejected until tokens are replenished.
+
+Example rate-limit response:
+
+**HTTP 429**
 
 ```json
 {
@@ -171,7 +248,7 @@ Example responses:
 docker compose down
 ```
 
-Redis uses a named Docker volume for data persistence. To remove the containers and the persistent Redis volume:
+Redis uses a named Docker volume for data persistence. To remove the containers and persistent Redis volume:
 
 ```bash
 docker compose down -v
@@ -183,29 +260,44 @@ docker compose down -v
 
 Automated tests are implemented using pytest.
 
-Run the test suite:
+Run the complete test suite inside the gateway container:
 
 ```bash
-python -m pytest -v
+docker compose exec gateway python -m pytest -v
 ```
 
 The tests cover:
 
-- API request acceptance and rejection.
-- Redis-backed token bucket behaviour.
-- Concurrent requests.
+- API request handling.
+- Gateway authentication.
+- Backend request forwarding.
+- Token bucket behaviour.
+- Redis-backed storage.
 - Token replenishment.
+- Concurrent requests.
 - Redis TTL expiration.
 
-The tests require a running Redis instance. The current test fixture uses `FLUSHDB` to reset Redis state, so tests should only be run against a dedicated test Redis database or instance.
+The test fixture uses `FLUSHDB` to reset Redis state. Tests must therefore run against a dedicated test Redis database or instance.
+
+### Continuous Integration
+
+GitHub Actions automatically executes the test suite on pushes and pull requests.
+
+The workflow provisions Redis, starts the Users and Products backend services, configures the test environment, and executes pytest.
+
+Workflow configuration:
+
+```text
+.github/workflows/tests.yml
+```
 
 ## Performance Benchmarking
 
-The application was evaluated using concurrent workloads against Redis.
+The original rate limiter was evaluated using concurrent workloads against Redis.
 
 ### Methodology
 
-The rate limiter benchmark uses:
+The benchmark uses:
 
 - 100 unique client IP addresses.
 - 10 requests per IP address.
@@ -260,15 +352,20 @@ Further investigation would be required to isolate the exact cause, which may in
 distributed-rate-limiter/
 │
 ├── app/
+│   ├── middleware/
+│   │   └── request_size_limit.py
 │   ├── scripts/
 │   │   └── token_bucket.lua
 │   ├── __init__.py
 │   ├── limiter.py
 │   ├── main.py
+│   ├── proxy.py
+│   ├── products.py
 │   ├── rateLimiter.py
 │   ├── redis_client.py
 │   ├── redis_storage.py
-│   └── storage.py
+│   ├── storage.py
+│   └── users.py
 │
 ├── tests/
 │   ├── conftest.py
@@ -285,6 +382,10 @@ distributed-rate-limiter/
 │   ├── load_test.py
 │   └── ping_benchmark.py
 │
+├── .github/
+│   └── workflows/
+│       └── tests.yml
+│
 ├── .dockerignore
 ├── .env.example
 ├── .gitignore
@@ -296,9 +397,9 @@ distributed-rate-limiter/
 
 ## Future Improvements
 
-- Support configurable bucket capacity and refill rates.
-- Add configurable rate-limiting strategies.
-- Improve benchmark isolation and repeatability.
-- Add monitoring and metrics collection.
-- Add authentication and API key-based rate limiting.
-- Evaluate performance under larger workloads and multiple API instances.
+- Configurable rate-limiting policies per route or client.
+- Additional rate-limiting algorithms.
+- Monitoring and metrics collection.
+- Improved benchmark isolation and repeatability.
+- Distributed deployment and load testing across multiple gateway instances.
+- More comprehensive integration and failure-recovery testing.
